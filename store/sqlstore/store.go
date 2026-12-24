@@ -678,6 +678,13 @@ func (s *SQLStore) PutContactName(ctx context.Context, user types.JID, firstName
 
 const contactBatchSize = 300
 
+// compareContactJIDs orders batch writes to whatsmeow_contacts. A batch holds
+// its row locks until commit, so batches that share contacts must lock them in
+// the same order or PostgreSQL aborts one of them as a deadlock.
+func compareContactJIDs(a, b types.JID) int {
+	return strings.Compare(a.String(), b.String())
+}
+
 func (s *SQLStore) PutAllContactNames(ctx context.Context, contacts []store.ContactEntry) error {
 	if len(contacts) == 0 {
 		return nil
@@ -691,6 +698,9 @@ func (s *SQLStore) PutAllContactNames(ctx context.Context, contacts []store.Cont
 	if origLen != len(contacts) {
 		s.log.Warnf("%d duplicate contacts found in PutAllContactNames", origLen-len(contacts))
 	}
+	slices.SortFunc(contacts, func(a, b store.ContactEntry) int {
+		return compareContactJIDs(a.JID, b.JID)
+	})
 	err := s.db.DoTxn(ctx, nil, func(ctx context.Context) error {
 		for slice := range slices.Chunk(contacts, contactBatchSize) {
 			query, vars := putContactNamesMassInsertBuilder.Build([1]any{s.JID}, slice)
@@ -727,6 +737,9 @@ func (s *SQLStore) PutManyRedactedPhones(ctx context.Context, entries []store.Re
 	if origLen != len(entries) {
 		s.log.Warnf("%d duplicate contacts found in PutManyRedactedPhones", origLen-len(entries))
 	}
+	slices.SortFunc(entries, func(a, b store.RedactedPhoneEntry) int {
+		return compareContactJIDs(a.JID, b.JID)
+	})
 	err := s.db.DoTxn(ctx, nil, func(ctx context.Context) error {
 		for slice := range slices.Chunk(entries, contactBatchSize) {
 			query, vars := putRedactedPhonesMassInsertBuilder.Build([1]any{s.JID}, slice)
