@@ -155,15 +155,21 @@ func (s *CachedLIDMap) getLIDMapping(ctx context.Context, source types.JID, targ
 		lookup := func() (any, error) {
 			return s.lookupLIDMapping(ctx, source.User, query, sourceToTarget, targetToSource)
 		}
-		res, err, shared := s.lookups.Do(query+source.User, lookup)
-		if err != nil && shared {
+		var res singleflight.Result
+		select {
+		case res = <-s.lookups.DoChan(query+source.User, lookup):
+		case <-ctx.Done():
+			// The shared query runs with the context of whoever started it.
+			return types.JID{}, ctx.Err()
+		}
+		if res.Err != nil && res.Shared {
 			// The query may have failed because the context of another caller was canceled.
-			res, err = lookup()
+			res.Val, res.Err = lookup()
 		}
-		if err != nil {
-			return types.JID{}, err
+		if res.Err != nil {
+			return types.JID{}, res.Err
 		}
-		targetUser = res.(string)
+		targetUser = res.Val.(string)
 	}
 	if targetUser == "" {
 		return types.JID{}, nil

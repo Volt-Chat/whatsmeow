@@ -312,3 +312,26 @@ func TestLIDMapLookupDuringWrite(t *testing.T) {
 		t.Errorf("GetPNForLID returned %s, %v for the replaced LID", pn, err)
 	}
 }
+
+func TestLIDMapSharedLookupRespectsContext(t *testing.T) {
+	mapping := testMapping(1, 1)
+	lidMap, _ := newTestLIDMap(t, 300*time.Millisecond, mapping)
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := lidMap.GetLIDForPN(t.Context(), mapping.PN)
+		slowDone <- err
+	}()
+	// Let the first lookup start its query, so the second one joins it.
+	time.Sleep(20 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := lidMap.GetLIDForPN(ctx, mapping.PN)
+	if dur := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || dur > 200*time.Millisecond {
+		t.Errorf("lookup with a 30ms deadline returned %v after %s", err, dur)
+	}
+	if err = <-slowDone; err != nil {
+		t.Errorf("first lookup returned %v", err)
+	}
+}
